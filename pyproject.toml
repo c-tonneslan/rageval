@@ -1,0 +1,56 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "rageval"
+version = "0.1.0"
+description = "A practical RAG eval harness. Hit@k, MRR, faithfulness, citation accuracy, correctness, latency, cost — for any pipeline that exposes answer(query)."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [
+    { name = "Charlie Tonneslan", email = "cst0520@gmail.com" },
+]
+requires-python = ">=3.11"
+keywords = ["rag", "evaluation", "anthropic", "llm-as-judge", "retrieval"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Libraries",
+]
+dependencies = [
+    "anthropic >= 0.40",
+    "pydantic >= 2.6",
+    "typer >= 0.12",
+    "rich >= 13.7",
+]
+
+[project.optional-dependencies]
+example = [
+    "rank-bm25 >= 0.2.2",
+]
+dev = [
+    "pytest >= 8.0",
+    "ruff >= 0.6",
+]
+
+[project.scripts]
+rageval = "rageval.cli:app"
+
+[project.urls]
+Homepage = "https://github.com/c-tonneslan/rageval"
+Repository = "https://github.com/c-tonneslan/rageval"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rageval"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501"]

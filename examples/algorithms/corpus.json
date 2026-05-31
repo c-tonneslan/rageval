@@ -1,0 +1,79 @@
+{
+  "documents": [
+    {
+      "id": "binary_search",
+      "title": "Binary search",
+      "text": "Binary search finds a target in a sorted array by repeatedly halving the search range. It runs in O(log n) time and O(1) extra space when implemented iteratively. The array must be sorted; on unsorted input it returns nondeterministic results without error. A common subtle bug is integer overflow when computing the midpoint as (low + high) / 2 for very large arrays; safer is low + (high - low) / 2."
+    },
+    {
+      "id": "quicksort",
+      "title": "Quicksort",
+      "text": "Quicksort partitions an array around a pivot, recursing into the two halves. Average time is O(n log n), worst case O(n squared) when the pivot is always the smallest or largest element. In-place quicksort uses O(log n) stack space. Choosing a random pivot, or taking the median of three, avoids the worst case on already-sorted input. Quicksort is not stable; equal keys can be reordered."
+    },
+    {
+      "id": "merge_sort",
+      "title": "Merge sort",
+      "text": "Merge sort splits an array in half, sorts each half recursively, then merges. Time is O(n log n) in every case, space is O(n) for the auxiliary buffer. Merge sort is stable: equal keys keep their original order. It's the typical implementation for external sorts because the merge step is sequential and friendly to disk."
+    },
+    {
+      "id": "dijkstra",
+      "title": "Dijkstra shortest path",
+      "text": "Dijkstra's algorithm finds the shortest path from a source vertex to every other vertex in a weighted graph. It requires non-negative edge weights. With a binary heap it runs in O((V + E) log V). It fails or gives wrong results when negative weights are present; Bellman-Ford handles those at O(V * E)."
+    },
+    {
+      "id": "bfs",
+      "title": "Breadth-first search",
+      "text": "Breadth-first search explores a graph level by level using a queue. On an unweighted graph it returns the shortest path in number of edges. Runs in O(V + E). It's the canonical algorithm for finding connected components in undirected graphs. Memory is the queue, which can hold all vertices at the deepest level visited so far."
+    },
+    {
+      "id": "dfs",
+      "title": "Depth-first search",
+      "text": "Depth-first search uses a stack (often the call stack via recursion) to explore as deep as possible before backtracking. Runs in O(V + E). DFS underlies topological sort, cycle detection, and strongly connected components (Tarjan and Kosaraju). On very deep graphs the recursive form risks stack overflow; an explicit stack avoids that."
+    },
+    {
+      "id": "hash_table",
+      "title": "Hash table",
+      "text": "A hash table maps keys to values using a hash function and a backing array. Average lookup, insert, and delete are O(1); worst case is O(n) when many keys collide into the same bucket. Open addressing (linear or quadratic probing) and separate chaining are the two common collision strategies. Load factor governs resizing; Python's dict resizes when load reaches around 2/3."
+    },
+    {
+      "id": "btree",
+      "title": "B-tree",
+      "text": "A B-tree is a self-balancing tree with high fan-out, designed for storage systems where each node access is expensive (disk, SSD). All leaves are at the same depth. Operations are O(log n) where the log base is the fan-out (often hundreds or thousands), making B-trees flatter than binary trees. Most relational databases use B-trees or B+-trees for primary indexes."
+    },
+    {
+      "id": "topological_sort",
+      "title": "Topological sort",
+      "text": "Topological sort orders the vertices of a directed acyclic graph (DAG) such that every edge u -> v has u before v in the ordering. It runs in O(V + E) via DFS or Kahn's algorithm (repeated removal of zero-indegree vertices). Topological sort is only defined for DAGs; if the input has a cycle, no valid ordering exists."
+    },
+    {
+      "id": "union_find",
+      "title": "Union-Find",
+      "text": "Union-Find (disjoint set union) tracks a partition of elements into disjoint sets, with two operations: union(a, b) merges sets, find(a) returns the representative. With union by rank and path compression, the amortized cost per operation is nearly constant (inverse Ackermann). Union-Find underlies Kruskal's minimum spanning tree algorithm and cycle detection in undirected graphs."
+    },
+    {
+      "id": "kmp",
+      "title": "Knuth-Morris-Pratt",
+      "text": "KMP finds occurrences of a pattern in a text by precomputing a failure function on the pattern, then scanning the text without backtracking. Total runtime is O(n + m) where n is text length and m is pattern length. The naive substring search is O(n * m). KMP shines on long patterns with repetitive prefixes; on random short patterns the constant factor often makes naive search competitive."
+    },
+    {
+      "id": "rabin_karp",
+      "title": "Rabin-Karp",
+      "text": "Rabin-Karp searches for a pattern in a text by hashing each substring of pattern length and comparing the hash. With a rolling hash, updating the hash from one position to the next is O(1), giving expected O(n + m) total. Worst case is O(n * m) when many hash collisions occur. Rabin-Karp is the natural choice for multi-pattern matching, where you check the hash against a set."
+    },
+    {
+      "id": "dp_lcs",
+      "title": "Longest common subsequence (DP)",
+      "text": "Longest common subsequence is a textbook 2D dynamic programming problem. Build a table where dp[i][j] is the LCS length of the first i characters of A and first j of B. Time is O(n * m), space O(n * m) for the full table or O(min(n, m)) with rolling arrays. The recurrence is dp[i][j] = dp[i-1][j-1] + 1 when A[i] == B[j], else max(dp[i-1][j], dp[i][j-1])."
+    },
+    {
+      "id": "huffman",
+      "title": "Huffman coding",
+      "text": "Huffman coding builds an optimal prefix code for a set of symbols given their frequencies, by repeatedly merging the two least-frequent nodes in a priority queue. The resulting code minimizes the total weighted length. The algorithm is greedy and runs in O(n log n) using a binary heap. Huffman is at the core of DEFLATE (gzip, zip) and many other compression formats."
+    },
+    {
+      "id": "bellman_ford",
+      "title": "Bellman-Ford",
+      "text": "Bellman-Ford finds shortest paths from a source in a weighted directed graph, including graphs with negative edge weights. It runs in O(V * E). After |V| - 1 relaxation passes, one more pass can detect negative-weight cycles; if any distance still decreases, a negative cycle is reachable. Dijkstra is faster on non-negative graphs."
+    }
+  ]
+}
