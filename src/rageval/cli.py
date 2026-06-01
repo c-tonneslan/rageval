@@ -10,6 +10,7 @@ from rich.console import Console
 
 from .judge import Judge
 from .load import load_eval, load_pipeline
+from .models import PipelineAnswer
 from .report import to_console, to_html, to_json
 from .scorer import score
 
@@ -17,10 +18,26 @@ app = typer.Typer(no_args_is_help=True, add_completion=False, help="A practical 
 console = Console()
 
 
+def _null_pipeline(_query: str) -> PipelineAnswer:
+    """A do-nothing baseline. Useful as a floor for retrieval and judge metrics:
+    if a real RAG only marginally beats this, the headline numbers are mostly
+    judge noise, not retrieval signal."""
+    return PipelineAnswer(answer="I don't know.", sources=[], cited_ids=[])
+
+
 @app.command()
 def run(
-    pipeline: str = typer.Argument(..., help="Path to a Python file with `answer(query)` or `Pipeline`."),
-    eval_set: str = typer.Argument(..., help="Path to a JSONL eval set."),
+    pipeline: str = typer.Argument(
+        None,
+        help=(
+            "Path to a Python file with `answer(query)` or `Pipeline`. "
+            "Omit when passing --baseline; the single positional becomes "
+            "the eval set."
+        ),
+    ),
+    eval_set: str = typer.Argument(
+        None, help="Path to a JSONL eval set."
+    ),
     judge_model: str = typer.Option(
         "claude-haiku-4-5",
         "--judge-model",
@@ -28,6 +45,15 @@ def run(
     ),
     no_judge: bool = typer.Option(
         False, "--no-judge", help="Skip the LLM-as-judge passes; retrieval metrics only."
+    ),
+    baseline: bool = typer.Option(
+        False,
+        "--baseline",
+        help=(
+            "Skip pipeline loading and run a no-op pipeline that returns no "
+            "sources. Use as a floor: if your real RAG only marginally beats "
+            "this, the headline numbers are judge noise, not retrieval."
+        ),
     ),
     html_out: str | None = typer.Option(
         None, "--html", help="Write an HTML report to this path."
@@ -37,7 +63,23 @@ def run(
     ),
 ):
     """Run a pipeline over an eval set and print a scorecard."""
-    fn, name = load_pipeline(pipeline)
+    if baseline:
+        # Common shape: `rageval --baseline my_eval.jsonl`. Typer binds the
+        # single positional to `pipeline`, so we shift it to eval_set when
+        # --baseline is set and no second positional is given.
+        if eval_set is None and pipeline is not None:
+            eval_set = pipeline
+        if eval_set is None:
+            console.print("[red]an eval set is required[/red]")
+            raise typer.Exit(2)
+        fn, name = _null_pipeline, "baseline-null"
+    else:
+        if not pipeline or not eval_set:
+            console.print(
+                "[red]usage: rageval <pipeline.py> <eval.jsonl>  (or --baseline <eval.jsonl>)[/red]"
+            )
+            raise typer.Exit(2)
+        fn, name = load_pipeline(pipeline)
     items = load_eval(eval_set)
     if not items:
         console.print("[red]eval set is empty[/red]")

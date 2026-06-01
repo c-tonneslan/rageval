@@ -72,6 +72,8 @@ rageval my_pipeline.py my_eval.jsonl
 
 The judge uses `claude-haiku-4-5` by default. Set `ANTHROPIC_API_KEY` in your env or pass `--no-judge`.
 
+Need a floor to compare against? `rageval --baseline my_eval.jsonl` runs a no-op pipeline that returns no sources. If your real RAG only marginally beats those numbers, the headline metrics are mostly judge noise rather than retrieval signal.
+
 ## What it measures
 
 | Metric | What it means | Needs |
@@ -163,7 +165,6 @@ print(summary.retrieval_hit_at_5, summary.avg_faithfulness)
 - Per-source faithfulness (one judge call per source) instead of the v0.1 "any-support" shortcut.
 - Cost tracking for the pipeline itself, not just the judge.
 - Multi-pipeline comparison reports (run two pipelines on the same eval set, show side by side).
-- A `rageval baseline` that runs a no-op "always return empty sources" pipeline so you have a floor to compare against.
 - Caching judge verdicts by (claim, sources_hash) so repeated runs don't re-pay.
 
 ## License
