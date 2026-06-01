@@ -55,6 +55,13 @@ An eval set is JSONL with one item per line:
 
 All four fields beyond `id` and `query` are optional. Retrieval metrics need `gold_doc_ids`. Faithfulness needs `key_facts`. Correctness needs `gold_answer`.
 
+Items can also carry a `tags` list. When any item is tagged, the scorecard adds a "by tag" table so you can see whether a regression is global or concentrated in one cohort (e.g. multi-hop questions vs. lookups):
+
+```jsonl
+{"id": "q01", "query": "...", "tags": ["complexity", "easy"]}
+{"id": "q02", "query": "...", "tags": ["edge-case", "hard"]}
+```
+
 Run it:
 
 ```bash
@@ -156,7 +163,6 @@ print(summary.retrieval_hit_at_5, summary.avg_faithfulness)
 - Per-source faithfulness (one judge call per source) instead of the v0.1 "any-support" shortcut.
 - Cost tracking for the pipeline itself, not just the judge.
 - Multi-pipeline comparison reports (run two pipelines on the same eval set, show side by side).
-- Cohort tags (e.g. by `tags` field on EvalItem) so you can break recall down by question type.
 - A `rageval baseline` that runs a no-op "always return empty sources" pipeline so you have a floor to compare against.
 - Caching judge verdicts by (claim, sources_hash) so repeated runs don't re-pay.
 

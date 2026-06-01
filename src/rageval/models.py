@@ -50,6 +50,7 @@ class ItemScore(BaseModel):
 
     item_id: str
     query: str
+    tags: list[str] = Field(default_factory=list)
 
     answer: str = ""
     sources: list[Source] = Field(default_factory=list)
@@ -75,6 +76,27 @@ class ItemScore(BaseModel):
     error: str | None = None
 
 
+class TagBreakdown(BaseModel):
+    """Aggregate metrics for one cohort tag.
+
+    Only metrics that have data for the tag's items appear; everything
+    else stays None. This is the same convention the top-level RunSummary
+    uses.
+    """
+
+    tag: str
+    n_items: int
+
+    hit_at_1: float | None = None
+    hit_at_3: float | None = None
+    hit_at_5: float | None = None
+    mrr: float | None = None
+
+    faithfulness: float | None = None
+    correctness: float | None = None
+    citation_precision: float | None = None
+
+
 class RunSummary(BaseModel):
     """Aggregate over all items."""
 
@@ -98,5 +120,9 @@ class RunSummary(BaseModel):
     total_input_tokens: int = 0
     total_output_tokens: int = 0
     total_cost_usd: float = 0.0
+
+    by_tag: dict[str, TagBreakdown] = Field(default_factory=dict)
+    """Per-tag breakdown for items that carry one or more tags. Empty when
+    the eval set has no tagged items."""
 
     items: list[ItemScore] = Field(default_factory=list)

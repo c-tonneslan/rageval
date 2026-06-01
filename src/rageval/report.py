@@ -38,6 +38,36 @@ def to_console(summary: RunSummary, console: Console | None = None) -> None:
     table.add_row("Judge cost", f"${summary.total_cost_usd:.4f}")
     console.print(table)
 
+    if summary.by_tag:
+        # Tag breakdown lives in a second table so the headline scorecard
+        # stays a single eyeful. Only metrics that have data for at least
+        # one tag appear as columns.
+        cohort = Table(title="by tag")
+        cohort.add_column("Tag", style="bold")
+        cohort.add_column("n", justify="right")
+        cols: list[tuple[str, str, bool, int]] = [
+            ("hit@1", "hit_at_1", True, 1),
+            ("hit@3", "hit_at_3", True, 1),
+            ("hit@5", "hit_at_5", True, 1),
+            ("MRR", "mrr", False, 3),
+            ("faith", "faithfulness", True, 1),
+            ("correct", "correctness", True, 1),
+            ("cite", "citation_precision", True, 1),
+        ]
+        active = [
+            (label, attr, pct, places)
+            for label, attr, pct, places in cols
+            if any(getattr(b, attr) is not None for b in summary.by_tag.values())
+        ]
+        for label, _, _, _ in active:
+            cohort.add_column(label, justify="right")
+        for tag, b in summary.by_tag.items():
+            row = [tag, str(b.n_items)]
+            for _, attr, pct, places in active:
+                row.append(fmt(getattr(b, attr), pct=pct, places=places))
+            cohort.add_row(*row)
+        console.print(cohort)
+
 
 def to_json(summary: RunSummary, path: str | Path) -> None:
     Path(path).write_text(summary.model_dump_json(indent=2))

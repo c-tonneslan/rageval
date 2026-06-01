@@ -18,7 +18,7 @@ from rich.progress import (
 from .judge import Judge
 from .load import PipelineFn
 from .metrics import citation_precision, hit_at_k, percentile, reciprocal_rank
-from .models import EvalItem, ItemScore, RunSummary, Source
+from .models import EvalItem, ItemScore, RunSummary, TagBreakdown
 
 
 def score(
@@ -54,7 +54,7 @@ def score(
     ) as progress:
         task = progress.add_task(f"eval {eval_name}", total=len(items))
         for item in items:
-            sc = ItemScore(item_id=item.id, query=item.query)
+            sc = ItemScore(item_id=item.id, query=item.query, tags=list(item.tags))
             t0 = time.perf_counter()
             try:
                 ans = pipeline(item.query)
@@ -148,6 +148,39 @@ def _aggregate(
         total_input_tokens=judge_in,
         total_output_tokens=judge_out,
         total_cost_usd=judge_cost,
+        by_tag=_by_tag(scores),
         items=scores,
     )
     return summary
+
+
+def _by_tag(scores: list[ItemScore]) -> dict[str, TagBreakdown]:
+    """Aggregate the same metrics as the top-level run, but per cohort tag.
+
+    Items with multiple tags contribute to every tag's bucket. Items with
+    no tags don't appear here at all; the top-level RunSummary is the
+    aggregate for "all items".
+    """
+    by_tag: dict[str, list[ItemScore]] = {}
+    for s in scores:
+        for t in s.tags:
+            by_tag.setdefault(t, []).append(s)
+
+    out: dict[str, TagBreakdown] = {}
+    for tag, group in sorted(by_tag.items()):
+        def m(getter, g=group):
+            vals = [v for v in (getter(s) for s in g) if v is not None]
+            return sum(vals) / len(vals) if vals else None
+
+        out[tag] = TagBreakdown(
+            tag=tag,
+            n_items=len(group),
+            hit_at_1=m(lambda s: float(s.hit_at_1) if s.hit_at_1 is not None else None),
+            hit_at_3=m(lambda s: float(s.hit_at_3) if s.hit_at_3 is not None else None),
+            hit_at_5=m(lambda s: float(s.hit_at_5) if s.hit_at_5 is not None else None),
+            mrr=m(lambda s: s.mrr),
+            faithfulness=m(lambda s: s.faithfulness),
+            correctness=m(lambda s: s.correctness),
+            citation_precision=m(lambda s: s.citation_precision),
+        )
+    return out

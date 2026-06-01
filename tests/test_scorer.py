@@ -66,6 +66,78 @@ def test_score_runs_with_no_judge():
     assert summary.p95_latency_ms >= summary.p50_latency_ms
 
 
+def test_score_breaks_down_by_tag():
+    # Two cohorts. "easy" items both hit at 1, "hard" misses outright.
+    # by_tag should report hit@1 = 1.0 for easy and 0.0 for hard.
+    items = [
+        EvalItem(
+            id="q1",
+            query="What is the time complexity of binary search?",
+            gold_doc_ids=["binary_search"],
+            tags=["easy", "complexity"],
+        ),
+        EvalItem(
+            id="q2",
+            query="When does quicksort go quadratic?",
+            gold_doc_ids=["quicksort"],
+            tags=["easy"],
+        ),
+        EvalItem(
+            id="q3",
+            query="Are dragons real?",
+            gold_doc_ids=["mythology"],
+            tags=["hard"],
+        ),
+    ]
+    summary = score(
+        pipeline=_stub_pipeline,
+        pipeline_name="stub",
+        items=items,
+        eval_name="test",
+        judge=None,
+    )
+
+    assert set(summary.by_tag) == {"easy", "hard", "complexity"}
+
+    easy = summary.by_tag["easy"]
+    assert easy.n_items == 2
+    assert easy.hit_at_1 == 1.0
+    assert easy.mrr == 1.0
+    # No judge in this run, so judge-derived fields stay None per tag.
+    assert easy.faithfulness is None
+    assert easy.correctness is None
+
+    hard = summary.by_tag["hard"]
+    assert hard.n_items == 1
+    assert hard.hit_at_1 == 0.0
+    assert hard.mrr == 0.0
+
+    # Items carrying multiple tags appear under every one of their tags.
+    complexity = summary.by_tag["complexity"]
+    assert complexity.n_items == 1
+    assert complexity.hit_at_1 == 1.0
+
+    # ItemScore should carry its tags through so callers don't have to
+    # join back to the original EvalItem.
+    q1 = next(s for s in summary.items if s.item_id == "q1")
+    assert q1.tags == ["easy", "complexity"]
+
+
+def test_score_by_tag_empty_when_no_tags():
+    items = [
+        EvalItem(id="q1", query="x", gold_doc_ids=["x"]),
+        EvalItem(id="q2", query="y", gold_doc_ids=["y"]),
+    ]
+    summary = score(
+        pipeline=_stub_pipeline,
+        pipeline_name="stub",
+        items=items,
+        eval_name="test",
+        judge=None,
+    )
+    assert summary.by_tag == {}
+
+
 def test_score_captures_pipeline_error():
     def bad(query):
         raise RuntimeError("boom")
