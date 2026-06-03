@@ -70,6 +70,48 @@ def test_load_eval_round_trip(tmp_path: Path):
     assert loaded[1].key_facts == ["sky is blue"]
 
 
+def test_load_eval_invalid_json_names_the_line(tmp_path: Path):
+    # When the user shipped a typo, the error needs to say which line
+    # to fix, not just "invalid JSON".
+    p = tmp_path / "broken.jsonl"
+    p.write_text(
+        '{"id": "q1", "query": "ok"}\n'
+        '{"id": "q2", "query": "trailing comma",}\n'  # not valid JSON
+    )
+    with pytest.raises(ValueError) as exc:
+        load_eval(str(p))
+    assert "line 2" in str(exc.value)
+
+
+def test_load_eval_missing_file(tmp_path: Path):
+    with pytest.raises(FileNotFoundError):
+        load_eval(str(tmp_path / "no.jsonl"))
+
+
+def test_load_pipeline_class_with_no_answer_method(tmp_path: Path):
+    # A class called Pipeline but without an answer(query) method should
+    # raise an informative AttributeError, not crash deep inside the
+    # adapter call.
+    src = """
+        class Pipeline:
+            pass
+        """
+    pf = _write(tmp_path, "p4.py", src)
+    with pytest.raises(AttributeError):
+        load_pipeline(str(pf))
+
+
+def test_load_pipeline_answer_returning_garbage(tmp_path: Path):
+    src = """
+        def answer(query):
+            return 42  # not a dict, not a PipelineAnswer
+        """
+    pf = _write(tmp_path, "p5.py", src)
+    fn, _ = load_pipeline(str(pf))
+    with pytest.raises(TypeError):
+        fn("anything")
+
+
 def test_load_eval_skips_blank_and_comments(tmp_path: Path):
     p = tmp_path / "e.jsonl"
     p.write_text(
