@@ -30,7 +30,7 @@ _bm25 = BM25Okapi(_tokenized)
 def _retrieve(query: str, k: int = 5) -> list[dict]:
     tokens = re.findall(r"\w+", query.lower())
     scores = _bm25.get_scores(tokens)
-    ranked = sorted(zip(scores, _docs), key=lambda x: x[0], reverse=True)
+    ranked = sorted(zip(scores, _docs, strict=True), key=lambda x: x[0], reverse=True)
     return [
         {"id": d["id"], "text": f"{d['title']}\n\n{d['text']}", "score": float(s)}
         for s, d in ranked[:k]
