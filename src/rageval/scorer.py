@@ -34,12 +34,13 @@ def score(
 
     The pipeline is responsible for its own retrieval + answer. We just time
     each call, collect the sources, and ask the judge (if provided) about
-    faithfulness and correctness.
+    faithfulness, context recall, and correctness.
     """
     console = console or Console()
     judge_in = 0
     judge_out = 0
     judge_cost = 0.0
+    cost_complete = True
 
     scores: list[ItemScore] = []
 
@@ -74,30 +75,41 @@ def score(
                 sc.hit_at_5 = hit_at_k(ans.sources, item.gold_doc_ids, 5)
                 sc.mrr = reciprocal_rank(ans.sources, item.gold_doc_ids)
 
-            supporting: set[str] | None = None
-            if judge is not None and judge_faithfulness and item.key_facts and ans.sources:
-                verdicts, call = judge.faithfulness(item.key_facts, ans.sources)
-                if verdicts:
-                    sc.faithfulness = sum(verdicts) / len(verdicts)
+            def record(call) -> None:
+                nonlocal judge_in, judge_out, judge_cost, cost_complete
                 judge_in += call.input_tokens
                 judge_out += call.output_tokens
-                judge_cost += call.cost
-                # Mark every retrieved source as supporting when at least one fact
-                # was judged supported. A finer pass would re-prompt per-source;
-                # this v0 keeps the call count down.
-                supporting = set()
-                if verdicts and any(v == 1 for v in verdicts):
-                    supporting = {s.id for s in ans.sources}
+                if call.cost is None:
+                    cost_complete = False
+                else:
+                    judge_cost += call.cost
 
-            if ans.cited_ids and supporting is not None:
-                sc.citation_precision = citation_precision(ans.cited_ids, supporting)
+            if judge is not None and judge_faithfulness and ans.answer.strip() and ans.sources:
+                claims, call = judge.faithfulness(ans.answer, ans.sources)
+                record(call)
+                if claims is None:
+                    sc.judge_failures += 1
+                elif claims:
+                    sc.faithfulness = sum(c.supported for c in claims) / len(claims)
+                    # A source supports the answer if it states a supported claim.
+                    supporting = {sid for c in claims if c.supported for sid in c.source_ids}
+                    sc.citation_precision = citation_precision(ans.cited_ids, supporting)
+
+            if judge is not None and judge_faithfulness and item.key_facts and ans.sources:
+                found, call = judge.context_recall(item.key_facts, ans.sources)
+                record(call)
+                if found is None:
+                    sc.judge_failures += 1
+                else:
+                    sc.context_recall = sum(found) / len(found)
 
             if judge is not None and judge_correctness and item.gold_answer:
                 verdict, call = judge.correctness(ans.answer, item.gold_answer)
-                sc.correctness = float(verdict)
-                judge_in += call.input_tokens
-                judge_out += call.output_tokens
-                judge_cost += call.cost
+                record(call)
+                if verdict is None:
+                    sc.judge_failures += 1
+                else:
+                    sc.correctness = float(verdict)
 
             scores.append(sc)
             progress.advance(task)
@@ -110,6 +122,7 @@ def score(
         judge_in=judge_in,
         judge_out=judge_out,
         judge_cost=judge_cost,
+        cost_complete=cost_complete,
     )
 
 
@@ -121,6 +134,7 @@ def _aggregate(
     judge_in: int,
     judge_out: int,
     judge_cost: float,
+    cost_complete: bool = True,
 ) -> RunSummary:
     n = len(scores)
     errors = sum(1 for s in scores if s.error)
@@ -140,6 +154,7 @@ def _aggregate(
         retrieval_hit_at_5=mean(lambda s: float(s.hit_at_5) if s.hit_at_5 is not None else None),
         retrieval_mrr=mean(lambda s: s.mrr),
         avg_faithfulness=mean(lambda s: s.faithfulness),
+        avg_context_recall=mean(lambda s: s.context_recall),
         avg_correctness=mean(lambda s: s.correctness),
         avg_citation_precision=mean(lambda s: s.citation_precision),
         p50_latency_ms=percentile([s.latency_ms for s in scores], 50.0),
@@ -147,6 +162,8 @@ def _aggregate(
         total_input_tokens=judge_in,
         total_output_tokens=judge_out,
         total_cost_usd=judge_cost,
+        cost_complete=cost_complete,
+        judge_failures=sum(s.judge_failures for s in scores),
         by_tag=_by_tag(scores),
         items=scores,
     )
@@ -179,6 +196,7 @@ def _by_tag(scores: list[ItemScore]) -> dict[str, TagBreakdown]:
             hit_at_5=m(lambda s: float(s.hit_at_5) if s.hit_at_5 is not None else None),
             mrr=m(lambda s: s.mrr),
             faithfulness=m(lambda s: s.faithfulness),
+            context_recall=m(lambda s: s.context_recall),
             correctness=m(lambda s: s.correctness),
             citation_precision=m(lambda s: s.citation_precision),
         )

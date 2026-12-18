@@ -1,6 +1,6 @@
 """rageval — a practical RAG eval harness."""
 
-from .judge import Judge
+from .judge import DEFAULT_JUDGE_MODEL, Judge
 from .metrics import citation_precision, hit_at_k, percentile, reciprocal_rank
 from .models import (
     EvalItem,
@@ -12,6 +12,7 @@ from .models import (
 from .scorer import score
 
 __all__ = [
+    "DEFAULT_JUDGE_MODEL",
     "EvalItem",
     "ItemScore",
     "Judge",
@@ -25,4 +26,4 @@ __all__ = [
     "score",
 ]
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

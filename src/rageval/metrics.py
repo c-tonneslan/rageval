@@ -24,16 +24,15 @@ def reciprocal_rank(retrieved: list[Source], gold_ids: list[str]) -> float:
     return 0.0
 
 
-def citation_precision(cited_ids: list[str] | None, supporting_ids: set[str]) -> float:
+def citation_precision(cited_ids: list[str] | None, supporting_ids: set[str]) -> float | None:
     """Of the ids the answer cites, what fraction are actually supporting?
 
-    A source is supporting if the faithfulness judge agreed it backs at least one
-    of the answer's claims. Returns None if no citations were made.
+    A source is supporting if the faithfulness judge found it states at least
+    one of the answer's supported claims. Returns None if nothing was cited
+    (precision is undefined, not zero).
     """
     if not cited_ids:
-        return 0.0
-    if not supporting_ids:
-        return 0.0
+        return None
     hits = sum(1 for cid in cited_ids if cid in supporting_ids)
     return hits / len(cited_ids)
 

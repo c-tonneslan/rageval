@@ -39,8 +39,8 @@ class EvalItem(BaseModel):
     key_facts: list[str] | None = None
     """Optional: short factual claims the answer must contain.
 
-    Used by the faithfulness judge to grade whether each fact is supported
-    by the retrieved sources.
+    Used by the context-recall judge to grade whether each fact is present
+    in the retrieved sources.
     """
     tags: list[str] = Field(default_factory=list)
 
@@ -62,11 +62,16 @@ class ItemScore(BaseModel):
     mrr: float | None = None
 
     faithfulness: float | None = None
-    """Fraction of answer's key claims supported by retrieved sources (LLM judge)."""
+    """Fraction of the answer's own claims that the retrieved sources support (LLM judge)."""
+    context_recall: float | None = None
+    """Fraction of the gold key_facts present in the retrieved sources (LLM judge)."""
     correctness: float | None = None
     """Pairwise judge of answer vs gold_answer (0..1)."""
     citation_precision: float | None = None
-    """Of the cited sources, what fraction actually support the answer?"""
+    """Of the cited sources, what fraction support at least one supported claim?"""
+    judge_failures: int = 0
+    """Judge calls on this item that returned no usable verdict (refusal, truncation,
+    or a malformed response). Those metrics stay None rather than counting as 0."""
 
     latency_ms: float = 0.0
     input_tokens: int = 0
@@ -93,6 +98,7 @@ class TagBreakdown(BaseModel):
     mrr: float | None = None
 
     faithfulness: float | None = None
+    context_recall: float | None = None
     correctness: float | None = None
     citation_precision: float | None = None
 
@@ -112,6 +118,7 @@ class RunSummary(BaseModel):
     retrieval_mrr: float | None = None
 
     avg_faithfulness: float | None = None
+    avg_context_recall: float | None = None
     avg_correctness: float | None = None
     avg_citation_precision: float | None = None
 
@@ -120,6 +127,10 @@ class RunSummary(BaseModel):
     total_input_tokens: int = 0
     total_output_tokens: int = 0
     total_cost_usd: float = 0.0
+    cost_complete: bool = True
+    """False when some judge model wasn't in the price table, so total_cost_usd
+    covers only the calls with known prices."""
+    judge_failures: int = 0
 
     by_tag: dict[str, TagBreakdown] = Field(default_factory=dict)
     """Per-tag breakdown for items that carry one or more tags. Empty when

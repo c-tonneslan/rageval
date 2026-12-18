@@ -1,6 +1,6 @@
 # rageval
 
-A practical RAG evaluation harness. Hand it a pipeline that exposes `answer(query)` and an eval set, get a scorecard: retrieval hit@k, MRR, faithfulness, citation precision, answer correctness, latency, and cost. Console table, JSON, or HTML report.
+A practical RAG evaluation harness. Hand it a pipeline that exposes `answer(query)` and an eval set, get a scorecard: retrieval hit@k, MRR, faithfulness, context recall, citation precision, answer correctness, latency, and cost. Console table, JSON, or HTML report.
 
 ```
    stub_pipeline on eval
@@ -12,23 +12,22 @@ A practical RAG evaluation harness. Hand it a pipeline that exposes `answer(quer
 │ Retrieval hit@3    │  100.0% │
 │ Retrieval hit@5    │  100.0% │
 │ Retrieval MRR      │   0.950 │
-│ Faithfulness       │   95.0% │
-│ Correctness        │   90.0% │
-│ Citation precision │   88.9% │
-│ Latency p50        │  843 ms │
-│ Latency p95        │  1402 ms│
-│ Judge cost         │ $0.0143 │
 └────────────────────┴─────────┘
 ```
+
+Retrieval metrics for the bundled BM25 example (`examples/algorithms/`). The
+judge-scored rows (faithfulness, context recall, correctness, citation
+precision) appear when you run with `ANTHROPIC_API_KEY` set; numbers for this
+example will be added here once a run with the v0.2 judge is committed.
 
 Built because every RAG demo I've read claims it works, and none of them say how they measured it. rageval is the missing measurement step: write a pipeline, write a small gold set, run rageval, see where it actually breaks.
 
 ## Install
 
 ```bash
-pip install rageval
-# or, with the bundled algorithms example
-pip install 'rageval[example]'
+git clone https://github.com/c-tonneslan/rageval
+cd rageval
+pip install -e .            # or -e '.[example]' for the bundled example
 ```
 
 Python 3.11+.
@@ -70,7 +69,7 @@ rageval my_pipeline.py my_eval.jsonl
 # add --no-judge to skip the LLM-as-judge passes (retrieval metrics only)
 ```
 
-The judge uses `claude-haiku-4-5` by default. Set `ANTHROPIC_API_KEY` in your env or pass `--no-judge`.
+The judge uses `claude-haiku-5-5` by default (override with `--judge-model`). Set `ANTHROPIC_API_KEY` in your env or pass `--no-judge`.
 
 Need a floor to compare against? `rageval --baseline my_eval.jsonl` runs a no-op pipeline that returns no sources. If your real RAG only marginally beats those numbers, the headline metrics are mostly judge noise rather than retrieval signal.
 
@@ -80,11 +79,13 @@ Need a floor to compare against? `rageval --baseline my_eval.jsonl` runs a no-op
 |---|---|---|
 | `hit@k` | Did any gold doc id appear in the top-k retrieved? | `gold_doc_ids` |
 | `MRR` | 1 / (rank of first gold doc) | `gold_doc_ids` |
-| `faithfulness` | Fraction of `key_facts` supported by the retrieved sources (LLM judge) | `key_facts` + judge |
+| `faithfulness` | The judge splits the **answer** into claims; fraction the retrieved sources support | an answer + judge |
+| `context recall` | Fraction of the gold `key_facts` present in the retrieved sources | `key_facts` + judge |
 | `correctness` | Pairwise judge: does the answer agree with `gold_answer`? (0/1) | `gold_answer` + judge |
-| `citation precision` | Of cited sources, what fraction support the answer? | `cited_ids` + judge |
+| `citation precision` | Of cited sources, fraction that state at least one supported claim | `cited_ids` + judge |
 | `latency` | p50 + p95 of the pipeline call | always |
-| `cost` | USD spent on judge calls | judge |
+| `cost` | USD spent on judge calls (marked partial if the judge model has no price entry) | judge |
+| `judge failures` | Judge calls with no usable verdict (refusal, truncation). Those metrics are left out, never scored 0 | judge |
 
 Pipeline-side cost (the cost of the actual RAG answer call) is up to the pipeline to track. rageval only bills the judge calls it makes.
 
@@ -92,7 +93,11 @@ Pipeline-side cost (the cost of the actual RAG answer call) is up to the pipelin
 
 **hit@k vs nDCG.** I have small gold sets (10-100 questions) and no per-document relevance grades. With one gold doc per question, nDCG and MAP collapse to MRR / hit@k. Adding rank-weighting on a 10-question set is false precision.
 
-**Faithfulness as supported-claims.** Asking a judge "is this answer faithful" is a single noisy bit. Asking "for each of these N claims, is it supported by these sources" is N coupled bits, which gives more signal per call and tracks the real failure mode (claim not in sources).
+**Faithfulness as supported-claims.** Asking a judge "is this answer faithful" is a single noisy bit. Asking it to split the answer into claims and grade each against the sources gives N bits per call and tracks the real failure mode: the answer says something the sources don't.
+
+**Faithfulness vs context recall.** They answer different questions. Faithfulness reads the answer (did it make things up?); context recall reads the gold facts (did retrieval surface what was needed?). Before v0.2, rageval reported context recall under the name faithfulness.
+
+**Structured judge output.** Judge calls use structured outputs, so verdicts are validated objects instead of parsed text. A refusal or truncated response counts as a judge failure, never as a silent 0.
 
 **Correctness as 0/1.** Continuous grades from a judge correlate poorly across runs. Binary judgments are stable and combine cleanly via averaging.
 
@@ -118,7 +123,7 @@ src/rageval/
   models.py       Public types (PipelineAnswer, EvalItem, ItemScore, RunSummary, Source)
   load.py         Load a pipeline module + a JSONL eval set
   metrics.py      hit@k, MRR, citation_precision, percentile (no LLM calls)
-  judge.py        LLM-as-judge for faithfulness + correctness, robust to wandering format
+  judge.py        LLM-as-judge (faithfulness, context recall, correctness) via structured outputs
   pricing.py      Per-token USD for the Claude judge models
   scorer.py       Drive the pipeline through items, aggregate metrics
   report.py       Console (rich), JSON, HTML reports
@@ -127,7 +132,7 @@ examples/algorithms/
   corpus.json     15 short algorithm docs
   pipeline.py     BM25 + Claude pipeline
   eval.jsonl      10-question gold set
-tests/            27 unit tests
+tests/            unit tests (no API key needed)
 ```
 
 ## Tests
@@ -137,7 +142,7 @@ pip install 'rageval[dev]'
 pytest
 ```
 
-The judge module is tested at the parser layer (the part where the model can wander off format); the metric and scorer modules are covered with unit tests that don't need an API key.
+The judge is tested against a fake client (request shape, refusals, truncation, invented source ids), and the scorer end to end with a scripted judge, so nothing needs an API key.
 
 ## Programmatic use
 
@@ -146,7 +151,7 @@ from rageval import score, Judge
 from rageval.load import load_eval
 
 items = load_eval("my_eval.jsonl")
-judge = Judge(model="claude-haiku-4-5")
+judge = Judge()  # claude-haiku-5-5; Judge(model=...) to override
 
 from my_pipeline import answer
 summary = score(
@@ -162,7 +167,7 @@ print(summary.retrieval_hit_at_5, summary.avg_faithfulness)
 
 ## What's next
 
-- Per-source faithfulness (one judge call per source) instead of the v0.1 "any-support" shortcut.
+- Calibrate the judge against human labels and report agreement.
 - Cost tracking for the pipeline itself, not just the judge.
 - Multi-pipeline comparison reports (run two pipelines on the same eval set, show side by side).
 - Caching judge verdicts by (claim, sources_hash) so repeated runs don't re-pay.

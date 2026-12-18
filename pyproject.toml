@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rageval"
-version = "0.1.0"
+version = "0.2.0"
 description = "A practical RAG eval harness. Hit@k, MRR, faithfulness, citation accuracy, correctness, latency, cost — for any pipeline that exposes answer(query)."
 readme = "README.md"
 license = { text = "MIT" }
@@ -22,7 +22,7 @@ classifiers = [
     "Topic :: Software Development :: Libraries",
 ]
 dependencies = [
-    "anthropic >= 0.40",
+    "anthropic >= 2.23",
     "pydantic >= 2.6",
     "typer >= 0.12",
     "rich >= 13.7",

@@ -56,8 +56,10 @@ def answer(query: str) -> dict:
         "answer the question, say so plainly."
     )
     res = client.messages.create(
-        model="claude-haiku-4-5",
-        max_tokens=300,
+        model="claude-haiku-5-5",
+        # Haiku 5.5 thinks by default and thinking counts toward max_tokens.
+        max_tokens=4000,
+        output_config={"effort": "low"},
         system=[
             {
                 "type": "text",

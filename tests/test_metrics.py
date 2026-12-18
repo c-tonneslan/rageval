@@ -42,9 +42,13 @@ def test_citation_precision_basic():
     assert citation_precision(["a", "b", "c"], {"a", "b"}) == 2 / 3
 
 
-def test_citation_precision_no_citations_returns_zero():
-    assert citation_precision(None, {"a"}) == 0.0
-    assert citation_precision([], {"a"}) == 0.0
+def test_citation_precision_no_citations_is_undefined():
+    assert citation_precision(None, {"a"}) is None
+    assert citation_precision([], {"a"}) is None
+
+
+def test_citation_precision_nothing_supporting_is_zero():
+    assert citation_precision(["a", "b"], set()) == 0.0
 
 
 def test_percentile_interpolates():

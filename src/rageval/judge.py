@@ -1,144 +1,162 @@
 """LLM-as-judge implementations.
 
-Faithfulness asks the judge to grade each provided claim against the
-retrieved sources and return a 0/1 verdict per claim.
+Three judgments, each one structured-output call:
 
-Correctness pairs the candidate answer against the gold answer and asks
-for a single 0/1 verdict on whether they agree.
+- **faithfulness** reads the *answer*: it splits the answer into atomic claims
+  and grades each against the retrieved sources, naming the sources that
+  support it. Those per-claim source ids also drive citation precision.
+- **context recall** reads the *gold key facts*: it grades whether each fact
+  appears in the retrieved sources. That measures retrieval, not the answer.
+- **correctness** compares the candidate answer with the gold answer.
 
-The judge runs Claude Haiku by default since it's cheap and consistent
-enough for binary verdicts. Caller can pass any model id.
+Responses are constrained with structured outputs (``messages.parse`` with a
+Pydantic schema), so there is no free-text parsing. When the judge can't give a
+verdict (refusal, truncation, or a response that doesn't match the item), the
+method returns ``None`` and the scorer counts a judge failure; it never turns a
+failed judgment into a silent score of 0.
+
+Claude Haiku 5.5 is the default: cheap and consistent enough for binary
+verdicts. Sampling parameters (temperature) are not set: current models reject
+non-default values.
 """
 
 from __future__ import annotations
 
-import json
-import re
 from dataclasses import dataclass
+from typing import TypeVar
 
 from anthropic import Anthropic
+from pydantic import BaseModel, Field
 
 from .models import Source
 from .pricing import cost_usd
+
+DEFAULT_JUDGE_MODEL = "claude-haiku-5-5"
+
+# `output_config.effort` is rejected by these older judge models.
+_NO_EFFORT_PREFIXES = ("claude-haiku-4", "claude-sonnet-4-5", "claude-3")
 
 
 @dataclass
 class JudgeCall:
     input_tokens: int
     output_tokens: int
-    cost: float
+    cost: float | None  # None when the model isn't in the price table
 
 
-FAITHFULNESS_SYSTEM = """You are an evaluator grading whether each provided claim is supported by the retrieved sources.
+class ClaimVerdict(BaseModel):
+    claim: str
+    supported: bool
+    source_ids: list[str] = Field(default_factory=list)
 
-For each claim, answer with a single 0 or 1:
-- 1 if the sources clearly support the claim
-- 0 otherwise (no support, contradicted, or only weakly suggested)
 
-Return a JSON array, one number per claim, in the same order. Nothing else.
+class _Faithfulness(BaseModel):
+    claims: list[ClaimVerdict]
+
+
+class _FactSupport(BaseModel):
+    supported: list[bool]
+
+
+class _Correctness(BaseModel):
+    verdict: bool
+    reason: str
+
+
+FAITHFULNESS_SYSTEM = """You check whether an answer is grounded in the sources it was given.
+
+1. Split the answer into its atomic factual claims (one checkable fact each).
+   Skip hedges, greetings, and statements that make no factual claim.
+2. For each claim, set supported=true only if the sources clearly state it.
+   Weak suggestion, contradiction, or no mention means supported=false.
+3. For supported claims, list the id of every source that states it.
+   Use the exact ids shown in the source headers.
 """
 
-CORRECTNESS_SYSTEM = """You compare a candidate answer against a reference answer and decide whether they agree on the question.
+CONTEXT_RECALL_SYSTEM = """You check whether retrieved sources contain a list of facts.
 
-Output a single JSON object with two fields:
-{"verdict": 0 or 1, "reason": "short explanation"}
-
-Rules:
-- 1 if the candidate communicates the same essential fact(s) as the reference.
-- 0 if it contradicts, omits a key fact, or shifts the topic.
-- Style, length, and word choice differences are fine. We care about substance.
+For each fact, in order, answer true only if the sources clearly state it,
+false otherwise. Return exactly one boolean per fact.
 """
+
+CORRECTNESS_SYSTEM = """You compare a candidate answer against a reference answer.
+
+verdict=true if the candidate communicates the same essential fact(s) as the
+reference; false if it contradicts it, omits a key fact, or shifts the topic.
+Style, length, and wording don't matter, only substance. Keep the reason short.
+"""
+
+T = TypeVar("T", bound=BaseModel)
+
+
+def _sources_block(sources: list[Source]) -> str:
+    return "\n\n".join(f"<source id={s.id!r}>\n{s.text}\n</source>" for s in sources)
 
 
 class Judge:
-    def __init__(self, model: str = "claude-haiku-4-5", api_key: str | None = None):
+    def __init__(
+        self,
+        model: str = DEFAULT_JUDGE_MODEL,
+        api_key: str | None = None,
+        effort: str | None = "low",
+    ):
         self.model = model
         self.client = Anthropic(api_key=api_key) if api_key else Anthropic()
+        self.effort = None if model.startswith(_NO_EFFORT_PREFIXES) else effort
+
+    def _ask(self, system: str, user: str, schema: type[T]) -> tuple[T | None, JudgeCall]:
+        kwargs = {}
+        if self.effort:
+            kwargs["output_config"] = {"effort": self.effort}
+        res = self.client.messages.parse(
+            model=self.model,
+            # Current models think by default and thinking counts toward
+            # max_tokens; leave room so the verdict isn't truncated.
+            max_tokens=8000,
+            system=system,
+            messages=[{"role": "user", "content": user}],
+            output_format=schema,
+            **kwargs,
+        )
+        call = JudgeCall(
+            input_tokens=res.usage.input_tokens,
+            output_tokens=res.usage.output_tokens,
+            cost=cost_usd(self.model, res.usage.input_tokens, res.usage.output_tokens),
+        )
+        if res.stop_reason != "end_turn":
+            return None, call  # refusal or max_tokens: no trustworthy verdict
+        return res.parsed_output, call
 
     def faithfulness(
-        self,
-        claims: list[str],
-        sources: list[Source],
-    ) -> tuple[list[int], JudgeCall]:
-        """For each claim, 0 or 1 whether the sources support it."""
-        if not claims:
+        self, answer: str, sources: list[Source]
+    ) -> tuple[list[ClaimVerdict] | None, JudgeCall]:
+        """Claims extracted from the answer, each graded against the sources."""
+        if not answer.strip() or not sources:
             return [], JudgeCall(0, 0, 0.0)
+        user = f"Sources:\n{_sources_block(sources)}\n\nAnswer:\n{answer}"
+        parsed, call = self._ask(FAITHFULNESS_SYSTEM, user, _Faithfulness)
+        if parsed is None:
+            return None, call
+        known = {s.id for s in sources}
+        for c in parsed.claims:  # drop ids the judge invented
+            c.source_ids = [sid for sid in c.source_ids if sid in known]
+        return parsed.claims, call
 
-        srcs_block = "\n\n".join(f"[{i + 1}] id={s.id}\n{s.text}" for i, s in enumerate(sources))
-        claims_block = "\n".join(f"{i + 1}. {c}" for i, c in enumerate(claims))
-        user = f"Sources:\n{srcs_block}\n\nClaims:\n{claims_block}"
-        res = self.client.messages.create(
-            model=self.model,
-            max_tokens=256,
-            system=FAITHFULNESS_SYSTEM,
-            messages=[{"role": "user", "content": user}],
-        )
-        text = _first_text(res.content)
-        verdicts = _parse_int_array(text, expected_len=len(claims))
-        call = JudgeCall(
-            input_tokens=res.usage.input_tokens,
-            output_tokens=res.usage.output_tokens,
-            cost=cost_usd(self.model, res.usage.input_tokens, res.usage.output_tokens),
-        )
-        return verdicts, call
+    def context_recall(
+        self, facts: list[str], sources: list[Source]
+    ) -> tuple[list[bool] | None, JudgeCall]:
+        """One verdict per gold fact: is it present in the retrieved sources?"""
+        if not facts:
+            return [], JudgeCall(0, 0, 0.0)
+        facts_block = "\n".join(f"{i + 1}. {f}" for i, f in enumerate(facts))
+        user = f"Sources:\n{_sources_block(sources)}\n\nFacts:\n{facts_block}"
+        parsed, call = self._ask(CONTEXT_RECALL_SYSTEM, user, _FactSupport)
+        if parsed is None or len(parsed.supported) != len(facts):
+            return None, call
+        return parsed.supported, call
 
-    def correctness(self, candidate: str, gold: str) -> tuple[int, JudgeCall]:
-        """0 or 1 whether candidate agrees with gold on the question."""
+    def correctness(self, candidate: str, gold: str) -> tuple[bool | None, JudgeCall]:
+        """Whether the candidate agrees with the gold answer."""
         user = f"Reference answer:\n{gold}\n\nCandidate answer:\n{candidate}"
-        res = self.client.messages.create(
-            model=self.model,
-            max_tokens=200,
-            system=CORRECTNESS_SYSTEM,
-            messages=[{"role": "user", "content": user}],
-        )
-        text = _first_text(res.content)
-        verdict = _parse_verdict_obj(text)
-        call = JudgeCall(
-            input_tokens=res.usage.input_tokens,
-            output_tokens=res.usage.output_tokens,
-            cost=cost_usd(self.model, res.usage.input_tokens, res.usage.output_tokens),
-        )
-        return verdict, call
-
-
-def _first_text(blocks) -> str:
-    for b in blocks:
-        if getattr(b, "type", None) == "text":
-            return b.text
-    return ""
-
-
-def _parse_int_array(text: str, expected_len: int) -> list[int]:
-    """Parse '[1, 0, 1]' robustly. Fall back to zeros if the model wandered."""
-    text = text.strip()
-    text = re.sub(r"^```(?:json)?\s*", "", text).rstrip("`").rstrip()
-    try:
-        arr = json.loads(text)
-        if isinstance(arr, list) and all(v in (0, 1) for v in arr):
-            return [int(v) for v in arr[:expected_len]] + [0] * max(
-                0, expected_len - len(arr)
-            )
-    except json.JSONDecodeError:
-        pass
-    # Best-effort regex: find every standalone 0 or 1
-    nums = [int(m.group()) for m in re.finditer(r"\b[01]\b", text)]
-    if len(nums) >= expected_len:
-        return nums[:expected_len]
-    return nums + [0] * (expected_len - len(nums))
-
-
-def _parse_verdict_obj(text: str) -> int:
-    text = text.strip()
-    text = re.sub(r"^```(?:json)?\s*", "", text).rstrip("`").rstrip()
-    try:
-        obj = json.loads(text)
-        if isinstance(obj, dict):
-            v = obj.get("verdict")
-            if v in (0, 1):
-                return int(v)
-    except json.JSONDecodeError:
-        pass
-    m = re.search(r'"verdict"\s*:\s*([01])', text)
-    if m:
-        return int(m.group(1))
-    return 0
+        parsed, call = self._ask(CORRECTNESS_SYSTEM, user, _Correctness)
+        return (None if parsed is None else parsed.verdict), call

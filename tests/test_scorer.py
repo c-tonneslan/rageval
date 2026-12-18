@@ -153,3 +153,67 @@ def test_score_captures_pipeline_error():
     assert summary.n_errors == 1
     assert summary.items[0].error is not None
     assert "boom" in summary.items[0].error
+
+
+class _FakeJudge:
+    """Scripted judge: supports a claim if its text mentions the cited source."""
+
+    model = "fake-judge"
+
+    def __init__(self, fail_correctness: bool = False):
+        self.fail_correctness = fail_correctness
+        self.faithfulness_inputs: list[str] = []
+
+    def faithfulness(self, answer, sources):
+        from rageval.judge import ClaimVerdict, JudgeCall
+
+        self.faithfulness_inputs.append(answer)
+        top = sources[0].id
+        claims = [
+            ClaimVerdict(claim=f"{top} is the answer", supported=True, source_ids=[top]),
+            ClaimVerdict(claim="it was invented in 1066", supported=False),
+        ]
+        return claims, JudgeCall(10, 5, None)  # unknown price
+
+    def context_recall(self, facts, sources):
+        from rageval.judge import JudgeCall
+
+        return [True] * (len(facts) - 1) + [False], JudgeCall(10, 5, 0.001)
+
+    def correctness(self, candidate, gold):
+        from rageval.judge import JudgeCall
+
+        return (None if self.fail_correctness else True), JudgeCall(10, 5, 0.001)
+
+
+def _cite_all_pipeline(query: str) -> PipelineAnswer:
+    ans = _stub_pipeline(query)
+    # Cite the right source and a decoy, so citation precision is 1/2.
+    return ans.model_copy(update={"cited_ids": [s.id for s in ans.sources[:2]]})
+
+
+def test_judge_metrics_read_the_answer_and_count_failures():
+    judge = _FakeJudge(fail_correctness=True)
+    items = [
+        EvalItem(
+            id="q1",
+            query="What is binary search?",
+            gold_doc_ids=["binary_search"],
+            key_facts=["halves the range", "needs sorted input"],
+            gold_answer="It repeatedly halves a sorted range.",
+        )
+    ]
+    summary = score(_cite_all_pipeline, "stub", items, "test", judge=judge)
+    item = summary.items[0]
+
+    assert judge.faithfulness_inputs == ["binary_search is the answer."]
+    assert item.faithfulness == 0.5  # 1 of 2 claims supported
+    assert item.context_recall == 0.5  # 1 of 2 gold facts retrieved
+    # Cited binary_search (supports a claim) and hash_table (doesn't).
+    assert item.citation_precision == 0.5
+    # A failed judgment is a failure, not a 0.
+    assert item.correctness is None
+    assert summary.judge_failures == 1
+    # One call had no known price, so the total is marked partial.
+    assert summary.cost_complete is False
+    assert summary.total_cost_usd == 0.002

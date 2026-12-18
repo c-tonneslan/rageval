@@ -8,7 +8,7 @@ from pathlib import Path
 import typer
 from rich.console import Console
 
-from .judge import Judge
+from .judge import DEFAULT_JUDGE_MODEL, Judge
 from .load import load_eval, load_pipeline
 from .models import PipelineAnswer
 from .report import to_console, to_html, to_json
@@ -39,9 +39,9 @@ def run(
         None, help="Path to a JSONL eval set."
     ),
     judge_model: str = typer.Option(
-        "claude-haiku-4-5",
+        DEFAULT_JUDGE_MODEL,
         "--judge-model",
-        help="Claude model id used for faithfulness/correctness grading.",
+        help="Claude model id used for faithfulness, context recall, and correctness grading.",
     ),
     no_judge: bool = typer.Option(
         False, "--no-judge", help="Skip the LLM-as-judge passes; retrieval metrics only."
